@@ -40,9 +40,14 @@ from .ttsplayer import register_tts_player
 from .languagetools import LanguageTools
 from .version import AWESOMETTS_VERSION
 
-__all__ = ['browser_menus', 'cards_button', 'config_menu', 'editor_button',
-           'reviewer_hooks', 
-           'window_shortcuts']
+__all__ = [
+    "browser_menus",
+    "cards_button",
+    "config_menu",
+    "editor_button",
+    "reviewer_hooks",
+    "window_shortcuts",
+]
 
 
 def get_platform_info():
@@ -67,123 +72,147 @@ def get_platform_info():
             pass
 
         try:
-            system_description = platform.platform().replace('-', ' ')
+            system_description = platform.platform().replace("-", " ")
         except:  # catch-all, pylint:disable=bare-except
             pass
 
     return "%s %s; %s" % (implementation, python_version, system_description)
 
+
 VERSION = AWESOMETTS_VERSION
 
-WEB = 'https://github.com/AwesomeTTS/awesometts-anki-addon'
+WEB = "https://github.com/AwesomeTTS/awesometts-anki-addon"
 
-AGENT = 'AwesomeTTS/%s (Anki %s; PyQt %s; %s)' % (VERSION, anki.version,
-                                                  aqt.qt.PYQT_VERSION_STR,
-                                                  get_platform_info())
+AGENT = "AwesomeTTS/%s (Anki %s; PyQt %s; %s)" % (
+    VERSION,
+    anki.version,
+    aqt.qt.PYQT_VERSION_STR,
+    get_platform_info(),
+)
 
 
 # Begin core class initialization and dependency setup, pylint:disable=C0103
 
-if 'AWESOMETTS_DEBUG_LOGGING' in os.environ:
-    import logging 
+if "AWESOMETTS_DEBUG_LOGGING" in os.environ:
+    import logging
     import io
+
     # on windows, some special characters can't be printed, replace them with ?
-    if not hasattr(sys, '_pytest_mode'):
-        sys.stdout = io.TextIOWrapper(sys.stdout.detach(), sys.stdout.encoding, 'replace')
-    if os.environ['AWESOMETTS_DEBUG_LOGGING'] == 'enable':
-        logging.basicConfig(format='%(asctime)s,%(msecs)d %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s', 
-                            datefmt='%Y%m%d-%H:%M:%S',
-                            stream=sys.stdout, 
-                            level=logging.DEBUG)
-    elif os.environ['AWESOMETTS_DEBUG_LOGGING'] == 'file':
-        filename = os.environ['AWESOMETTS_DEBUG_FILE']
-        logging.basicConfig(format='%(asctime)s,%(msecs)d %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s', 
-                            datefmt='%Y%m%d-%H:%M:%S',
-                            filename=filename, 
-                            level=logging.DEBUG)        
-    logger = logging.getLogger('awesometts')
+    if not hasattr(sys, "_pytest_mode"):
+        sys.stdout = io.TextIOWrapper(
+            sys.stdout.detach(), sys.stdout.encoding, "replace"
+        )
+    if os.environ["AWESOMETTS_DEBUG_LOGGING"] == "enable":
+        logging.basicConfig(
+            format="%(asctime)s,%(msecs)d %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s",
+            datefmt="%Y%m%d-%H:%M:%S",
+            stream=sys.stdout,
+            level=logging.DEBUG,
+        )
+    elif os.environ["AWESOMETTS_DEBUG_LOGGING"] == "file":
+        filename = os.environ["AWESOMETTS_DEBUG_FILE"]
+        logging.basicConfig(
+            format="%(asctime)s,%(msecs)d %(levelname)-8s [%(filename)s:%(lineno)d] %(message)s",
+            datefmt="%Y%m%d-%H:%M:%S",
+            filename=filename,
+            level=logging.DEBUG,
+        )
+    logger = logging.getLogger("awesometts")
     logger.setLevel(logging.DEBUG)
 else:
-    logger = Bundle(debug=lambda *a, **k: None, error=lambda *a, **k: None,
-                    info=lambda *a, **k: None, warn=lambda *a, **k: None)
+    logger = Bundle(
+        debug=lambda *a, **k: None,
+        error=lambda *a, **k: None,
+        info=lambda *a, **k: None,
+        warn=lambda *a, **k: None,
+    )
 
 addon_config = aqt.mw.addonManager.getConfig(CONFIG_ADDON_NAME)
-user_uuid = addon_config.get('user_uuid', None)
+user_uuid = addon_config.get("user_uuid", None)
 if user_uuid == None:
     user_uuid = uuid.uuid4().hex
-    addon_config['user_uuid'] = user_uuid
+    addon_config["user_uuid"] = user_uuid
     aqt.mw.addonManager.writeConfig(CONFIG_ADDON_NAME, addon_config)
 
 
 config = Config(
-    db=Bundle(path=paths.CONFIG,
-              table='general',
-              normalize=to.normalized_ascii),
+    db=Bundle(path=paths.CONFIG, table="general", normalize=to.normalized_ascii),
     cols=[
-        ('cache_days', 'integer', 365, int, int),
-        ('ellip_note_newlines', 'integer', False, to.lax_bool, int),
-        ('ellip_template_newlines', 'integer', False, to.lax_bool, int),
-        ('extras', 'text', {}, to.deserialized_dict, to.compact_json),
-        ('filenames', 'text', 'hash', str, str),
-        ('filenames_human', 'text',
-         '{{text}} ({{service}} {{voice}})', str, str),
-        ('groups', 'text', {}, to.deserialized_dict, to.compact_json),
-        ('homescreen_last_preset', 'text', '', str, str),
-        ('homescreen_show', 'integer', True, to.lax_bool, int),
-        ('lame_flags', 'text', '--quiet -q 2', str, str),
-        ('last_mass_append', 'integer', True, to.lax_bool, int),
-        ('last_mass_behavior', 'integer', True, to.lax_bool, int),
-        ('last_mass_dest', 'text', 'Back', str, str),
-        ('last_mass_skip_existing', 'integer', False, to.lax_bool, int),
-        ('last_mass_source', 'text', 'Front', str, str),
-        ('last_options', 'text', {}, to.deserialized_dict, to.compact_json),
-        ('last_service', 'text', ('sapi5js' if 'win32' in sys.platform
-                                  else 'say' if 'darwin' in sys.platform
-                                  else 'yandex'), str, str),
-        ('last_strip_mode', 'text', 'ours', str, str),
-        ('shortcut_launch_browser_generator', 'text', 'Ctrl+T', str, str),
-        ('shortcut_launch_browser_stripper', 'text', 'Ctrl+T', str, str),
-        ('shortcut_launch_configurator', 'text', 'Ctrl+T', str, str),
-        ('shortcut_launch_editor_generator', 'text', 'Ctrl+T', str, str),
-        ('shortcut_launch_templater', 'text', 'Ctrl+T', str, str),
-        ('otf_only_revealed_cloze', 'integer', False, to.lax_bool, int),
-        ('otf_remove_hints', 'integer', False, to.lax_bool, int),
-        ('plus_api_key', 'text', '', str, str),
-        ('presets', 'text', {}, to.deserialized_dict, to.compact_json),
-        ('service_azure_sleep_time', 'integer', 0, int, int),
-        ('service_forvo_preferred_users', 'text', '', str, str),
-        ('spec_note_count', 'text', '', str, str),
-        ('spec_note_count_wrap', 'integer', True, to.lax_bool, int),
-        ('spec_note_ellipsize', 'text', '', str, str),
-        ('spec_note_strip', 'text', '', str, str),
-        ('spec_template_count', 'text', '', str, str),
-        ('spec_template_count_wrap', 'integer', True, to.lax_bool, int),
-        ('spec_template_ellipsize', 'text', '', str, str),
-        ('spec_template_strip', 'text', '', str, str),
-        ('strip_note_braces', 'integer', False, to.lax_bool, int),
-        ('strip_note_brackets', 'integer', False, to.lax_bool, int),
-        ('strip_note_parens', 'integer', False, to.lax_bool, int),
-        ('strip_template_braces', 'integer', False, to.lax_bool, int),
-        ('strip_template_brackets', 'integer', False, to.lax_bool, int),
-        ('strip_template_parens', 'integer', False, to.lax_bool, int),
-        ('strip_ruby_tags', 'integer', True, to.lax_bool, int),
-        ('sub_note_cloze', 'text', 'anki', str, str),
-        ('sub_template_cloze', 'text', 'anki', str, str),
-        ('sub_note_xml_entities', 'integer', False, to.lax_bool, int),
-        ('sub_template_xml_entities', 'integer', False, to.lax_bool, int),
-        ('sul_note', 'text', [], to.substitution_list, to.substitution_json),
-        ('sul_template', 'text', [], to.substitution_list,
-         to.substitution_json),
-        ('throttle_sleep', 'integer', 30, int, int),
-        ('throttle_threshold', 'integer', 10, int, int),
-        ('tts_voices', 'text', {}, to.deserialized_dict, to.compact_json),
+        ("cache_days", "integer", 365, int, int),
+        ("ellip_note_newlines", "integer", False, to.lax_bool, int),
+        ("ellip_template_newlines", "integer", False, to.lax_bool, int),
+        ("extras", "text", {}, to.deserialized_dict, to.compact_json),
+        ("filenames", "text", "hash", str, str),
+        ("filenames_human", "text", "{{text}} ({{service}} {{voice}})", str, str),
+        ("groups", "text", {}, to.deserialized_dict, to.compact_json),
+        ("homescreen_last_preset", "text", "", str, str),
+        ("homescreen_show", "integer", True, to.lax_bool, int),
+        ("lame_flags", "text", "--quiet -q 2", str, str),
+        ("last_mass_append", "integer", True, to.lax_bool, int),
+        ("last_mass_behavior", "integer", True, to.lax_bool, int),
+        ("last_mass_dest", "text", "Back", str, str),
+        ("last_mass_limit_count", "integer", 0, int, int),
+        ("last_mass_limit_enabled", "integer", False, to.lax_bool, int),
+        ("last_mass_retry_days", "integer", 90, int, int),
+        ("last_mass_skip_existing", "integer", False, to.lax_bool, int),
+        ("last_mass_skip_failed", "integer", False, to.lax_bool, int),
+        ("last_mass_source", "text", "Front", str, str),
+        ("last_options", "text", {}, to.deserialized_dict, to.compact_json),
+        (
+            "last_service",
+            "text",
+            (
+                "sapi5js"
+                if "win32" in sys.platform
+                else "say"
+                if "darwin" in sys.platform
+                else "yandex"
+            ),
+            str,
+            str,
+        ),
+        ("last_strip_mode", "text", "ours", str, str),
+        ("shortcut_launch_browser_generator", "text", "Ctrl+T", str, str),
+        ("shortcut_launch_browser_stripper", "text", "Ctrl+T", str, str),
+        ("shortcut_launch_configurator", "text", "Ctrl+T", str, str),
+        ("shortcut_launch_editor_generator", "text", "Ctrl+T", str, str),
+        ("shortcut_launch_templater", "text", "Ctrl+T", str, str),
+        ("otf_only_revealed_cloze", "integer", False, to.lax_bool, int),
+        ("otf_remove_hints", "integer", False, to.lax_bool, int),
+        ("plus_api_key", "text", "", str, str),
+        ("presets", "text", {}, to.deserialized_dict, to.compact_json),
+        ("service_azure_sleep_time", "integer", 0, int, int),
+        ("service_forvo_preferred_users", "text", "", str, str),
+        ("spec_note_count", "text", "", str, str),
+        ("spec_note_count_wrap", "integer", True, to.lax_bool, int),
+        ("spec_note_ellipsize", "text", "", str, str),
+        ("spec_note_strip", "text", "", str, str),
+        ("spec_template_count", "text", "", str, str),
+        ("spec_template_count_wrap", "integer", True, to.lax_bool, int),
+        ("spec_template_ellipsize", "text", "", str, str),
+        ("spec_template_strip", "text", "", str, str),
+        ("strip_note_braces", "integer", False, to.lax_bool, int),
+        ("strip_note_brackets", "integer", False, to.lax_bool, int),
+        ("strip_note_parens", "integer", False, to.lax_bool, int),
+        ("strip_template_braces", "integer", False, to.lax_bool, int),
+        ("strip_template_brackets", "integer", False, to.lax_bool, int),
+        ("strip_template_parens", "integer", False, to.lax_bool, int),
+        ("strip_ruby_tags", "integer", True, to.lax_bool, int),
+        ("sub_note_cloze", "text", "anki", str, str),
+        ("sub_template_cloze", "text", "anki", str, str),
+        ("sub_note_xml_entities", "integer", False, to.lax_bool, int),
+        ("sub_template_xml_entities", "integer", False, to.lax_bool, int),
+        ("sul_note", "text", [], to.substitution_list, to.substitution_json),
+        ("sul_template", "text", [], to.substitution_list, to.substitution_json),
+        ("throttle_sleep", "integer", 30, int, int),
+        ("throttle_threshold", "integer", 10, int, int),
+        ("tts_voices", "text", {}, to.deserialized_dict, to.compact_json),
     ],
     logger=logger,
-    events=[
-    ],
+    events=[],
 )
 
-languagetools = LanguageTools(config['plus_api_key'], logger, VERSION, user_uuid)
+languagetools = LanguageTools(config["plus_api_key"], logger, VERSION, user_uuid)
 
 try:
     from aqt.sound import av_player
@@ -211,85 +240,102 @@ player = Player(
 router = Router(
     services=Bundle(
         mappings=[
-            ('amazon', service.Amazon),
-            ('azure', service.Azure),
-            ('baidu', service.Baidu),
-            ('cambridge', service.Cambridge),
-            ('cereproc', service.CereProc),
-            ('collins', service.Collins),
-            ('duden', service.Duden),
-            ('ekho', service.Ekho),
-            ('elevenlabs', service.ElevenLabs),
-            ('espeak', service.ESpeak),
-            ('festival', service.Festival),
-            ('fptai', service.FptAi),
-            ('google', service.Google),
-            ('googletts', service.GoogleTTS),
-            ('ispeech', service.ISpeech),
-            ('naver', service.Naver),
-            ('naverclova', service.NaverClova),
-            ('naverclovapremium', service.NaverClovaPremium),
-            ('oddcast', service.Oddcast),
-            ('oxford', service.Oxford),
-            ('pico2wave', service.Pico2Wave),
-            ('rhvoice', service.RHVoice),
-            ('sapi5com', service.SAPI5COM),
-            ('sapi5js', service.SAPI5JS),
-            ('say', service.Say),
-            ('spanishdict', service.SpanishDict),
-            ('yandex', service.Yandex),
-            ('youdao', service.Youdao),
-            ('forvo', service.Forvo),
-            ('vocalware', service.VocalWare),
-            ('watson', service.Watson)
+            ("amazon", service.Amazon),
+            ("azure", service.Azure),
+            ("baidu", service.Baidu),
+            ("cambridge", service.Cambridge),
+            ("cereproc", service.CereProc),
+            ("collins", service.Collins),
+            ("duden", service.Duden),
+            ("ekho", service.Ekho),
+            ("elevenlabs", service.ElevenLabs),
+            ("espeak", service.ESpeak),
+            ("festival", service.Festival),
+            ("fptai", service.FptAi),
+            ("google", service.Google),
+            ("googletts", service.GoogleTTS),
+            ("ispeech", service.ISpeech),
+            ("naver", service.Naver),
+            ("naverclova", service.NaverClova),
+            ("naverclovapremium", service.NaverClovaPremium),
+            ("oddcast", service.Oddcast),
+            ("oxford", service.Oxford),
+            ("pico2wave", service.Pico2Wave),
+            ("rhvoice", service.RHVoice),
+            ("sapi5com", service.SAPI5COM),
+            ("sapi5js", service.SAPI5JS),
+            ("say", service.Say),
+            ("spanishdict", service.SpanishDict),
+            ("yandex", service.Yandex),
+            ("youdao", service.Youdao),
+            ("forvo", service.Forvo),
+            ("vocalware", service.VocalWare),
+            ("watson", service.Watson),
         ],
         dead=dict(
             ttsapicom="TTS-API.com has gone offline and can no longer be "
-                      "used. Please switch to another service with English.",
+            "used. Please switch to another service with English.",
         ),
-        aliases=[('b', 'baidu'), ('g', 'google'), ('macosx', 'say'),
-                 ('microsoft', 'sapi5js'), ('microsoftjs', 'sapi5js'),
-                 ('microsoftjscript', 'sapi5js'), ('oed', 'oxford'),
-                 ('osx', 'say'), ('sapi', 'sapi5js'), ('sapi5', 'sapi5js'),
-                 ('sapi5jscript', 'sapi5js'), ('sapijs', 'sapi5js'),
-                 ('sapijscript', 'sapi5js'), ('svox', 'pico2wave'),
-                 ('svoxpico', 'pico2wave'), ('ttsapi', 'ttsapicom'),
-                 ('windows', 'sapi5js'), ('windowsjs', 'sapi5js'),
-                 ('windowsjscript', 'sapi5js'), ('y', 'yandex')],
+        aliases=[
+            ("b", "baidu"),
+            ("g", "google"),
+            ("macosx", "say"),
+            ("microsoft", "sapi5js"),
+            ("microsoftjs", "sapi5js"),
+            ("microsoftjscript", "sapi5js"),
+            ("oed", "oxford"),
+            ("osx", "say"),
+            ("sapi", "sapi5js"),
+            ("sapi5", "sapi5js"),
+            ("sapi5jscript", "sapi5js"),
+            ("sapijs", "sapi5js"),
+            ("sapijscript", "sapi5js"),
+            ("svox", "pico2wave"),
+            ("svoxpico", "pico2wave"),
+            ("ttsapi", "ttsapicom"),
+            ("windows", "sapi5js"),
+            ("windowsjs", "sapi5js"),
+            ("windowsjscript", "sapi5js"),
+            ("y", "yandex"),
+        ],
         normalize=to.normalized_ascii,
         args=(),
-        kwargs=dict(temp_dir=paths.TEMP,
-                    lame_flags=lambda: config['lame_flags'],
-                    normalize=to.normalized_ascii,
-                    logger=logger,
-                    ecosystem=Bundle(web=WEB, agent=AGENT),
-                    languagetools=languagetools,
-                    config=config),
+        kwargs=dict(
+            temp_dir=paths.TEMP,
+            lame_flags=lambda: config["lame_flags"],
+            normalize=to.normalized_ascii,
+            logger=logger,
+            ecosystem=Bundle(web=WEB, agent=AGENT),
+            languagetools=languagetools,
+            config=config,
+        ),
     ),
     cache_dir=paths.CACHE,
-    temp_dir=join(paths.TEMP, '_awesometts_scratch_' + str(int(time()))),
+    temp_dir=join(paths.TEMP, "_awesometts_scratch_" + str(int(time()))),
     logger=logger,
     config=config,
 )
 
 
 STRIP_TEMPLATE_POSTHTML = [
-    'whitespace',
-    'sounds_univ',
-    'filenames',
-    ('within_parens', 'strip_template_parens'),
-    ('within_brackets', 'strip_template_brackets'),
-    ('within_braces', 'strip_template_braces'),
-    ('char_remove', 'spec_template_strip'),
-    ('counter', 'spec_template_count', 'spec_template_count_wrap'),
-    ('char_ellipsize', 'spec_template_ellipsize'),
-    ('custom_sub', 'sul_template'),
-    'ellipses',
-    'whitespace',
+    "whitespace",
+    "sounds_univ",
+    "filenames",
+    ("within_parens", "strip_template_parens"),
+    ("within_brackets", "strip_template_brackets"),
+    ("within_braces", "strip_template_braces"),
+    ("char_remove", "spec_template_strip"),
+    ("counter", "spec_template_count", "spec_template_count_wrap"),
+    ("char_ellipsize", "spec_template_ellipsize"),
+    ("custom_sub", "sul_template"),
+    "ellipses",
+    "whitespace",
 ]
+
 
 def bundlefail(message, text="Not available by addon.Bundle.downloader.fail"):
     aqt.utils.showCritical(message, aqt.mw)
+
 
 addon = Bundle(
     config=config,
@@ -300,7 +346,7 @@ addon = Bundle(
         kwargs=dict(),
         attrs=dict(
             form=Bundle(
-                code=Bundle(text=lambda: '301952613'),
+                code=Bundle(text=lambda: "301952613"),
             ),
             mw=aqt.mw,
         ),
@@ -309,8 +355,7 @@ addon = Bundle(
     language=service.languages.Language,
     languagetools=languagetools,
     logger=logger,
-    paths=Bundle(cache=paths.CACHE,
-                 is_link=paths.ADDON_IS_LINKED),
+    paths=Bundle(cache=paths.CACHE, is_link=paths.ADDON_IS_LINKED),
     player=player,
     router=router,
     strip=Bundle(
@@ -318,93 +363,99 @@ addon = Bundle(
         # - we need the <span>...</span> markup in on-the-fly to identify it
         # - Anki won't recognize cloze w/ HTML beginning/ending within braces
         # - the following 'html' rule will cleanse the HTML out anyway
-
         # for content directly from a note field (e.g. BrowserGenerator runs,
         # prepopulating a modal input based on some note field, where cloze
         # placeholders are still in their unprocessed state)
-        from_note=Sanitizer([
-            ('ruby_tags', 'strip_ruby_tags'),
-            ('clozes_braced', 'sub_note_cloze'),
-            ('newline_ellipsize', 'ellip_note_newlines'),
-            'html',
-            'whitespace',
-            'sounds_univ',
-            'filenames',
-            ('within_parens', 'strip_note_parens'),
-            ('within_brackets', 'strip_note_brackets'),
-            ('within_braces', 'strip_note_braces'),
-            ('char_remove', 'spec_note_strip'),
-            ('counter', 'spec_note_count', 'spec_note_count_wrap'),
-            ('char_ellipsize', 'spec_note_ellipsize'),
-            ('custom_sub', 'sul_note'),
-            'ellipses',
-            'whitespace',
-            ('xml_entities', 'sub_note_xml_entities')
-        ], config=config, logger=logger),
-
+        from_note=Sanitizer(
+            [
+                ("ruby_tags", "strip_ruby_tags"),
+                ("clozes_braced", "sub_note_cloze"),
+                ("newline_ellipsize", "ellip_note_newlines"),
+                "html",
+                "whitespace",
+                "sounds_univ",
+                "filenames",
+                ("within_parens", "strip_note_parens"),
+                ("within_brackets", "strip_note_brackets"),
+                ("within_braces", "strip_note_braces"),
+                ("char_remove", "spec_note_strip"),
+                ("counter", "spec_note_count", "spec_note_count_wrap"),
+                ("char_ellipsize", "spec_note_ellipsize"),
+                ("custom_sub", "sul_note"),
+                "ellipses",
+                "whitespace",
+                ("xml_entities", "sub_note_xml_entities"),
+            ],
+            config=config,
+            logger=logger,
+        ),
         # clean up fields coming from templates (on the fly TTS)
-        from_template=Sanitizer([
-            ('ruby_tags', 'strip_ruby_tags'),
-            ('clozes_rendered', 'sub_template_cloze'),
-            ('clozes_revealed', 'otf_only_revealed_cloze'),
-            'hint_links',
-            ('hint_content', 'otf_remove_hints'),
-            ('newline_ellipsize', 'ellip_template_newlines'),
-            'html',
-            ('xml_entities', 'sub_template_xml_entities'),
-        ] + STRIP_TEMPLATE_POSTHTML, config=config, logger=logger),
-
+        from_template=Sanitizer(
+            [
+                ("ruby_tags", "strip_ruby_tags"),
+                ("clozes_rendered", "sub_template_cloze"),
+                ("clozes_revealed", "otf_only_revealed_cloze"),
+                "hint_links",
+                ("hint_content", "otf_remove_hints"),
+                ("newline_ellipsize", "ellip_template_newlines"),
+                "html",
+                ("xml_entities", "sub_template_xml_entities"),
+            ]
+            + STRIP_TEMPLATE_POSTHTML,
+            config=config,
+            logger=logger,
+        ),
         # for cleaning up text from unknown sources (e.g. system clipboard);
         # n.b. clozes_revealed is not used here without the card context and
         # it would be a weird thing to apply to the clipboard content anyway
-        from_unknown=Sanitizer([
-            ('clozes_braced', 'sub_note_cloze'),
-            ('clozes_rendered', 'sub_template_cloze'),
-            'hint_links',
-            ('hint_content', 'otf_remove_hints'),
-            ('newline_ellipsize', 'ellip_note_newlines'),
-            ('newline_ellipsize', 'ellip_template_newlines'),
-            'html',
-            'html',  # clipboards often have escaped HTML, so we run twice
-            'whitespace',
-            'sounds_univ',
-            'filenames',
-            ('within_parens', ['strip_note_parens', 'strip_template_parens']),
-            ('within_brackets', ['strip_note_brackets',
-                                 'strip_template_brackets']),
-            ('within_braces', ['strip_note_braces', 'strip_template_braces']),
-            ('char_remove', 'spec_note_strip'),
-            ('char_remove', 'spec_template_strip'),
-            ('counter', 'spec_note_count', 'spec_note_count_wrap'),
-            ('counter', 'spec_template_count', 'spec_template_count_wrap'),
-            ('char_ellipsize', 'spec_note_ellipsize'),
-            ('char_ellipsize', 'spec_template_ellipsize'),
-            ('custom_sub', 'sul_note'),
-            ('custom_sub', 'sul_template'),
-            'ellipses',
-            'whitespace',
-            ('xml_entities', 'sub_note_xml_entities')
-        ], config=config, logger=logger),
-
+        from_unknown=Sanitizer(
+            [
+                ("clozes_braced", "sub_note_cloze"),
+                ("clozes_rendered", "sub_template_cloze"),
+                "hint_links",
+                ("hint_content", "otf_remove_hints"),
+                ("newline_ellipsize", "ellip_note_newlines"),
+                ("newline_ellipsize", "ellip_template_newlines"),
+                "html",
+                "html",  # clipboards often have escaped HTML, so we run twice
+                "whitespace",
+                "sounds_univ",
+                "filenames",
+                ("within_parens", ["strip_note_parens", "strip_template_parens"]),
+                ("within_brackets", ["strip_note_brackets", "strip_template_brackets"]),
+                ("within_braces", ["strip_note_braces", "strip_template_braces"]),
+                ("char_remove", "spec_note_strip"),
+                ("char_remove", "spec_template_strip"),
+                ("counter", "spec_note_count", "spec_note_count_wrap"),
+                ("counter", "spec_template_count", "spec_template_count_wrap"),
+                ("char_ellipsize", "spec_note_ellipsize"),
+                ("char_ellipsize", "spec_template_ellipsize"),
+                ("custom_sub", "sul_note"),
+                ("custom_sub", "sul_template"),
+                "ellipses",
+                "whitespace",
+                ("xml_entities", "sub_note_xml_entities"),
+            ],
+            config=config,
+            logger=logger,
+        ),
         # for direct user input (e.g. previews, EditorGenerator insertion)
-        from_user=Sanitizer(rules=[
-            'ellipses', 
-            'whitespace',
-            ('xml_entities', 'sub_note_xml_entities')
-        ], config=config, logger=logger),
-
+        from_user=Sanitizer(
+            rules=["ellipses", "whitespace", ("xml_entities", "sub_note_xml_entities")],
+            config=config,
+            logger=logger,
+        ),
         # target sounds specifically
         sounds=Bundle(
             # using Anki's method (used if we need to reproduce how Anki does
             # something, e.g. when Reviewer emulates {{FrontSide}})
             anki=anki.sound.stripSounds,
-
             # using AwesomeTTS's methods (which have access to precompiled re
             # objects, usable for everything else, e.g. when BrowserGenerator
             # or BrowserStripper need to remove old sounds)
-            ours=Sanitizer(rules=['sounds_ours', 'filenames'], logger=logger),
-            theirs=Sanitizer(rules=['sounds_theirs'], logger=logger),
-            univ=Sanitizer(rules=['sounds_univ', 'filenames'], logger=logger),
+            ours=Sanitizer(rules=["sounds_ours", "filenames"], logger=logger),
+            theirs=Sanitizer(rules=["sounds_theirs"], logger=logger),
+            univ=Sanitizer(rules=["sounds_univ", "filenames"], logger=logger),
         ),
     ),
     version=VERSION,
@@ -439,27 +490,35 @@ def browser_menus():
             target=Bundle(
                 constructor=gui.BrowserGenerator,
                 args=(),
-                kwargs=dict(browser=browser,
-                            addon=addon,
-                            alerts=aqt.utils.showWarning,
-                            ask=aqt.utils.getText,
-                            parent=browser),
+                kwargs=dict(
+                    browser=browser,
+                    addon=addon,
+                    alerts=aqt.utils.showWarning,
+                    ask=aqt.utils.getText,
+                    parent=browser,
+                ),
             ),
             text="&Add Audio to Selected...",
-            sequence=aqt.qt.QKeySequence(config.get('shortcut_launch_browser_generator')),
+            sequence=aqt.qt.QKeySequence(
+                config.get("shortcut_launch_browser_generator")
+            ),
             parent=menu,
         )
         gui.Action(
             target=Bundle(
                 constructor=gui.BrowserStripper,
                 args=(),
-                kwargs=dict(browser=browser,
-                            addon=addon,
-                            alerts=aqt.utils.showWarning,
-                            parent=browser),
+                kwargs=dict(
+                    browser=browser,
+                    addon=addon,
+                    alerts=aqt.utils.showWarning,
+                    parent=browser,
+                ),
             ),
             text="&Remove Audio from Selected...",
-            sequence=aqt.qt.QKeySequence(config.get('shortcut_launch_browser_stripper')),
+            sequence=aqt.qt.QKeySequence(
+                config.get("shortcut_launch_browser_stripper")
+            ),
             parent=menu,
         )
 
@@ -471,14 +530,14 @@ def browser_menus():
             action.setEnabled(enabled)
 
     anki.hooks.addHook(
-        'browser.setupMenus',
+        "browser.setupMenus",
         on_setup_menus,
     )
 
     aqt.browser.Browser.updateTitle = anki.hooks.wrap(
         aqt.browser.Browser.updateTitle,
         update_title_wrapper,
-        'before',
+        "before",
     )
 
 
@@ -504,12 +563,11 @@ def cache_control():
 
         prospects = (join(cache, filename) for filename in filenames)
 
-        if config['cache_days']:
+        if config["cache_days"]:
             from os.path import getmtime
 
-            limit = time() - 86400 * config['cache_days']
-            targets = (prospect for prospect in prospects
-                       if getmtime(prospect) < limit)
+            limit = time() - 86400 * config["cache_days"]
+            targets = (prospect for prospect in prospects if getmtime(prospect) < limit)
         else:
             targets = prospects
 
@@ -519,7 +577,7 @@ def cache_control():
             except:  # skip broken files, pylint:disable=bare-except
                 pass
 
-    anki.hooks.addHook('unloadProfile', on_unload_profile)
+    anki.hooks.addHook("unloadProfile", on_unload_profile)
 
 
 def cards_button():
@@ -535,24 +593,25 @@ def cards_button():
             # position 3 puts our button after "Add Field", but in the event
             # that the form suddenly has a different number of buttons, let's
             # just fallback to the far left position
-
             3 if card_layout.buttons.count() in [6, 7] else 0,
             gui.Button(
                 text="Add &TTS",
                 tooltip="Insert a tag for on-the-fly playback w/ AwesomeTTS",
-                sequence=aqt.qt.QKeySequence(config.get('shortcut_launch_templater')),
+                sequence=aqt.qt.QKeySequence(config.get("shortcut_launch_templater")),
                 target=Bundle(
                     constructor=gui.Templater,
                     args=(),
-                    kwargs=dict(card_layout=card_layout,
-                                addon=addon,
-                                alerts=aqt.utils.showWarning,
-                                ask=aqt.utils.getText,
-                                parent=card_layout),
+                    kwargs=dict(
+                        card_layout=card_layout,
+                        addon=addon,
+                        alerts=aqt.utils.showWarning,
+                        ask=aqt.utils.getText,
+                        parent=card_layout,
+                    ),
                 ),
             ),
         ),
-        'after',  # must use 'after' so that 'buttons' attribute is set
+        "after",  # must use 'after' so that 'buttons' attribute is set
     )
 
 
@@ -566,39 +625,51 @@ def config_menu():
         target=Bundle(
             constructor=gui.Configurator,
             args=(),
-            kwargs=dict(addon=addon,
-                        logger=logger,
-                        sul_compiler=to.substitution_compiled,
-                        alerts=aqt.utils.showWarning,
-                        ask=aqt.utils.getText,
-                        parent=aqt.mw),
+            kwargs=dict(
+                addon=addon,
+                logger=logger,
+                sul_compiler=to.substitution_compiled,
+                alerts=aqt.utils.showWarning,
+                ask=aqt.utils.getText,
+                parent=aqt.mw,
+            ),
         ),
         text="Awesome&TTS...",
-        sequence=aqt.qt.QKeySequence(config.get('shortcut_launch_configurator')),
+        sequence=aqt.qt.QKeySequence(config.get("shortcut_launch_configurator")),
         parent=aqt.mw.form.menuTools,
     )
 
     # setup AwesomeTTS resources menu
-    resources_menu = aqt.qt.QMenu('AwesomeTTS Resources', aqt.mw)
-    
+    resources_menu = aqt.qt.QMenu("AwesomeTTS Resources", aqt.mw)
+
     def open_url_lambda(url):
         def open_url():
             aqt.qt.QDesktopServices.openUrl(aqt.qt.QUrl(url))
+
         return open_url
 
     links = [
-        {'name': """What's New / Updates""", 'url_path': 'updates'},
-        {'name': 'Getting Started with AwesomeTTS', 'url_path': 'tutorials/awesometts-getting-started'},
-        {'name': 'Batch Audio Generation', 'url_path': 'tutorials/awesometts-batch-generation'},
-        {'name': 'On the fly Audio', 'url_path': 'tutorials/awesometts-on-the-fly-tts'},
-        {'name': 'All Tutorials', 'url_path': 'tutorials'},
-        {'name': 'Listen to Voice Samples', 'url_path': 'languages'},
-        {'name': 'Get Access to All Voices / All Services', 'url_path': 'awesometts-plus'},
-    ]    
+        {"name": """What's New / Updates""", "url_path": "updates"},
+        {
+            "name": "Getting Started with AwesomeTTS",
+            "url_path": "tutorials/awesometts-getting-started",
+        },
+        {
+            "name": "Batch Audio Generation",
+            "url_path": "tutorials/awesometts-batch-generation",
+        },
+        {"name": "On the fly Audio", "url_path": "tutorials/awesometts-on-the-fly-tts"},
+        {"name": "All Tutorials", "url_path": "tutorials"},
+        {"name": "Listen to Voice Samples", "url_path": "languages"},
+        {
+            "name": "Get Access to All Voices / All Services",
+            "url_path": "awesometts-plus",
+        },
+    ]
     for link in links:
-        action = aqt.qt.QAction(link['name'], aqt.mw)
-        url_path = link['url_path']
-        url = f'https://www.vocab.ai/{url_path}?utm_campaign=atts_resources&utm_source=awesometts&utm_medium=addon'
+        action = aqt.qt.QAction(link["name"], aqt.mw)
+        url_path = link["url_path"]
+        url = f"https://www.vocab.ai/{url_path}?utm_campaign=atts_resources&utm_source=awesometts&utm_medium=addon"
         action.triggered.connect(open_url_lambda(url))
         resources_menu.addAction(action)
     # and add it to the tools menu
@@ -613,19 +684,24 @@ def editor_button():
 
     def createAwesomeTTSEditorLambda():
         def launch(editor):
-            editor_generator = gui.EditorGenerator(editor=editor,
-                                                   addon=addon,
-                                                   alerts=aqt.utils.showWarning,
-                                                   ask=aqt.utils.getText,
-                                                   parent=editor.parentWindow)
+            editor_generator = gui.EditorGenerator(
+                editor=editor,
+                addon=addon,
+                alerts=aqt.utils.showWarning,
+                ask=aqt.utils.getText,
+                parent=editor.parentWindow,
+            )
             editor_generator.show()
+
         return launch
 
     def addAwesomeTTSEditorButton(buttons, editor):
-        new_button = editor.addButton(gui.ICON_FILE,
-            'AwesomeTTS',
+        new_button = editor.addButton(
+            gui.ICON_FILE,
+            "AwesomeTTS",
             createAwesomeTTSEditorLambda(),
-            tip = "Record and insert an audio clip here w/ AwesomeTTS")
+            tip="Record and insert an audio clip here w/ AwesomeTTS",
+        )
         buttons.append(new_button)
         return buttons
 
@@ -633,20 +709,23 @@ def editor_button():
 
     def createAwesomeTTSEditorShortcutLambda(editor):
         def launch():
-            editor_generator = gui.EditorGenerator(editor=editor,
-                                                   addon=addon,
-                                                   alerts=aqt.utils.showWarning,
-                                                   ask=aqt.utils.getText,
-                                                   parent=editor.parentWindow)
+            editor_generator = gui.EditorGenerator(
+                editor=editor,
+                addon=addon,
+                alerts=aqt.utils.showWarning,
+                ask=aqt.utils.getText,
+                parent=editor.parentWindow,
+            )
             editor_generator.show()
+
         return launch
 
     def editor_init_shortcuts(shortcuts, editor: aqt.editor.Editor):
-        shortcut_sequence = config.get('shortcut_launch_editor_generator')
+        shortcut_sequence = config.get("shortcut_launch_editor_generator")
         lambda_function = createAwesomeTTSEditorShortcutLambda(editor)
         shortcut_entry = (shortcut_sequence, lambda_function, True)
         shortcuts.append(shortcut_entry)
-        logger.debug(f'added editor generator shortcut {shortcut_sequence}')
+        logger.debug(f"added editor generator shortcut {shortcut_sequence}")
 
     aqt.gui_hooks.editor_did_init_shortcuts.append(editor_init_shortcuts)
 
@@ -678,17 +757,19 @@ def reviewer_hooks():
     context menu.
     """
 
-
     # context menu playback
 
-    strip = Sanitizer([('newline_ellipsize', 'ellip_template_newlines')] +
-                      STRIP_TEMPLATE_POSTHTML, config=config, logger=logger)
+    strip = Sanitizer(
+        [("newline_ellipsize", "ellip_template_newlines")] + STRIP_TEMPLATE_POSTHTML,
+        config=config,
+        logger=logger,
+    )
 
     def say_text_preset_handler(text, preset, parent):
         """Play the selected text using the preset."""
 
         router(
-            svc_id=preset['service'],
+            svc_id=preset["service"],
             text=text,
             options=preset,
             callbacks=dict(
@@ -703,12 +784,12 @@ def reviewer_hooks():
         router.group(
             text=text,
             group=group,
-            presets=config['presets'],
+            presets=config["presets"],
             callbacks=dict(
                 okay=player.menu_click,
                 fail=lambda exception, text: (),
             ),
-        )    
+        )
 
     def on_context_menu(web_view, menu):
         """Populate context menu, given the context/configuration."""
@@ -720,7 +801,7 @@ def reviewer_hooks():
         except AttributeError:
             atts_button = None
 
-        say_text = config['presets'] and strip(web_view.selectedText())
+        say_text = config["presets"] and strip(web_view.selectedText())
 
         submenu = aqt.qt.QMenu("Awesome&TTS", menu)
         submenu.setIcon(gui.ICON)
@@ -730,19 +811,21 @@ def reviewer_hooks():
         if atts_button:
             submenu.addAction(
                 "Add MP3 to the Note",
-                lambda: atts_button.click() if atts_button.isEnabled()
+                lambda: atts_button.click()
+                if atts_button.isEnabled()
                 else aqt.utils.showWarning(
                     "Select the note field to which you want to add an MP3.",
                     window,
-                )
+                ),
             )
             needs_separator = True
 
         if say_text:
-            say_display = (say_text if len(say_text) < 25
-                           else say_text[0:20].rstrip(' .') + "...")
+            say_display = (
+                say_text if len(say_text) < 25 else say_text[0:20].rstrip(" .") + "..."
+            )
 
-            if config['presets']:
+            if config["presets"]:
                 if needs_separator:
                     submenu.addSeparator()
                 else:
@@ -753,15 +836,15 @@ def reviewer_hooks():
                     (name, preset) = xxx_todo_changeme
                     submenu.addAction(
                         'Say "%s" w/ %s' % (say_display, name),
-                        lambda: say_text_preset_handler(say_text,
-                                                           preset,
-                                                           window),
+                        lambda: say_text_preset_handler(say_text, preset, window),
                     )
-                for item in sorted(config['presets'].items(),
-                                   key=lambda item: item[0].lower()):
+
+                for item in sorted(
+                    config["presets"].items(), key=lambda item: item[0].lower()
+                ):
                     preset_glue(item)
 
-            if config['groups']:
+            if config["groups"]:
                 if needs_separator:
                     submenu.addSeparator()
                 else:
@@ -772,21 +855,22 @@ def reviewer_hooks():
                     (name, group) = xxx_todo_changeme1
                     submenu.addAction(
                         'Say "%s" w/ %s' % (say_display, name),
-                        lambda: say_text_group_handler(say_text,
-                                                                 group,
-                                                                 window),
+                        lambda: say_text_group_handler(say_text, group, window),
                     )
-                for item in sorted(config['groups'].items(),
-                                   key=lambda item: item[0].lower()):
+
+                for item in sorted(
+                    config["groups"].items(), key=lambda item: item[0].lower()
+                ):
                     group_glue(item)
 
         menu.addMenu(submenu)
 
-    anki.hooks.addHook('AnkiWebView.contextMenuEvent', on_context_menu)
-    anki.hooks.addHook('EditorWebView.contextMenuEvent', on_context_menu)
-    anki.hooks.addHook('Reviewer.contextMenuEvent',
-                       lambda reviewer, menu:
-                       on_context_menu(reviewer.web, menu))
+    anki.hooks.addHook("AnkiWebView.contextMenuEvent", on_context_menu)
+    anki.hooks.addHook("EditorWebView.contextMenuEvent", on_context_menu)
+    anki.hooks.addHook(
+        "Reviewer.contextMenuEvent",
+        lambda reviewer, menu: on_context_menu(reviewer.web, menu),
+    )
 
 
 def temp_files():
@@ -804,8 +888,11 @@ def temp_files():
         temp = paths.TEMP
 
         try:
-            subdirs = [join(temp, filename) for filename in listdir(temp)
-                       if filename.startswith('_awesometts_scratch')]
+            subdirs = [
+                join(temp, filename)
+                for filename in listdir(temp)
+                if filename.startswith("_awesometts_scratch")
+            ]
         except:  # allow silent failure, pylint:disable=bare-except
             return
         if not subdirs:
@@ -823,17 +910,22 @@ def temp_files():
                 except:  # allow silent failure, pylint:disable=bare-except
                     pass
 
-    anki.hooks.addHook('unloadProfile', on_unload_profile)
+    anki.hooks.addHook("unloadProfile", on_unload_profile)
 
 
 def register_tts_tag():
     register_tts_player(addon)
 
+
 def display_homescreen():
     linkHandler = gui.homescreen.makeLinkHandler(addon)
     aqt.deckbrowser.DeckBrowser._linkHandler = anki.hooks.wrap(
         aqt.deckbrowser.DeckBrowser._linkHandler, linkHandler, "before"
-    )    
+    )
 
-    on_deckbrowser_will_render_content = gui.homescreen.makeDeckBrowserRenderContent(addon)
-    aqt.gui_hooks.deck_browser_will_render_content.append(on_deckbrowser_will_render_content)
+    on_deckbrowser_will_render_content = gui.homescreen.makeDeckBrowserRenderContent(
+        addon
+    )
+    aqt.gui_hooks.deck_browser_will_render_content.append(
+        on_deckbrowser_will_render_content
+    )

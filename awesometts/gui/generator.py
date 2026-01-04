@@ -21,13 +21,14 @@ File generation dialogs
 """
 
 from re import compile as re
+from datetime import datetime, timedelta
 import aqt.qt
 
 from .base import Dialog, ServiceDialog
 from .common import Checkbox, Label, Note
 from ..text import RE_SOUNDS
 
-__all__ = ['BrowserGenerator', 'EditorGenerator']
+__all__ = ["BrowserGenerator", "EditorGenerator"]
 
 
 class BrowserGenerator(ServiceDialog):
@@ -38,14 +39,16 @@ class BrowserGenerator(ServiceDialog):
 
     HELP_USAGE_DESC = "Adding audio to multiple notes"
 
-    HELP_USAGE_SLUG = 'Batch-Generation'
+    HELP_USAGE_SLUG = "Batch-Generation"
 
-    _RE_WHITESPACE = re(r'\s+')
+    _RE_WHITESPACE = re(r"\s+")
+    _RE_FAILED_TAG = re(r"^tts-(.+)-failed-attempt-(\d{8})$")
+    _FAILED_TAG_FORMAT = "tts-{service}-failed-attempt-{date}"
 
     __slots__ = [
-        '_browser',  # reference to the current Anki browser window
-        '_notes',    # list of Note objects selected when window opened
-        '_process',  # state during processing; see accept() method below
+        "_browser",  # reference to the current Anki browser window
+        "_notes",  # list of Note objects selected when window opened
+        "_process",  # state during processing; see accept() method below
     ]
 
     def __init__(self, browser, *args, **kwargs):
@@ -58,8 +61,7 @@ class BrowserGenerator(ServiceDialog):
         self._process = None  # set in accept()
 
         super(BrowserGenerator, self).__init__(
-            title="Add TTS Audio to Selected Notes",
-            *args, **kwargs
+            title="Add TTS Audio to Selected Notes", *args, **kwargs
         )
 
     # UI Construction ########################################################
@@ -75,7 +77,7 @@ class BrowserGenerator(ServiceDialog):
         header.setFont(self._FONT_HEADER)
 
         intro = Note()  # see show() for where the text is initialized
-        intro.setObjectName('intro')
+        intro.setObjectName("intro")
 
         layout = super(BrowserGenerator, self)._ui_control()
         layout.addWidget(header)
@@ -101,13 +103,13 @@ class BrowserGenerator(ServiceDialog):
         source_label.setFont(self._FONT_LABEL)
 
         source_dropdown = aqt.qt.QComboBox()
-        source_dropdown.setObjectName('source')
+        source_dropdown.setObjectName("source")
 
         dest_label = Label("Destination Field:")
         dest_label.setFont(self._FONT_LABEL)
 
         dest_dropdown = aqt.qt.QComboBox()
-        dest_dropdown.setObjectName('dest')
+        dest_dropdown.setObjectName("dest")
 
         layout = aqt.qt.QGridLayout()
         layout.addWidget(source_label, 0, 0)
@@ -122,27 +124,64 @@ class BrowserGenerator(ServiceDialog):
         Return the append/overwrite radio buttons and behavior checkbox.
         """
 
-        append = aqt.qt.QRadioButton(
-            "&Append [sound:xxx] Tag onto Destination Field"
-        )
-        append.setObjectName('append')
+        append = aqt.qt.QRadioButton("&Append [sound:xxx] Tag onto Destination Field")
+        append.setObjectName("append")
         append.toggled.connect(self._on_handling_toggled)
 
         overwrite = aqt.qt.QRadioButton(
             "Over&write the Destination Field w/ Media Filename"
         )
-        overwrite.setObjectName('overwrite')
+        overwrite.setObjectName("overwrite")
         overwrite.toggled.connect(self._on_handling_toggled)
 
-        behavior = Checkbox(object_name='behavior')
+        behavior = Checkbox(object_name="behavior")
         behavior.stateChanged.connect(
             lambda status: self._on_behavior_changed(),
         )
 
         skip_existing = Checkbox(
-            "Skip if Destination Field Already Has Audio",
-            object_name='skip_existing'
+            "Skip if Destination Field Already Has Audio", object_name="skip_existing"
         )
+
+        skip_failed = Checkbox(
+            "Skip notes that recently failed TTS generation", object_name="skip_failed"
+        )
+        skip_failed.stateChanged.connect(self._on_skip_failed_changed)
+
+        retry_days_layout = aqt.qt.QHBoxLayout()
+        retry_days_label = Label("Retry failed notes after")
+        retry_days_spin = aqt.qt.QSpinBox()
+        retry_days_spin.setObjectName("retry_days")
+        retry_days_spin.setRange(1, 365)
+        retry_days_spin.setValue(90)
+        retry_days_suffix = Label("days")
+        retry_days_layout.addWidget(retry_days_label)
+        retry_days_layout.addWidget(retry_days_spin)
+        retry_days_layout.addWidget(retry_days_suffix)
+        retry_days_layout.addStretch()
+
+        retry_days_widget = aqt.qt.QWidget()
+        retry_days_widget.setObjectName("retry_days_widget")
+        retry_days_widget.setLayout(retry_days_layout)
+
+        limit_enabled = Checkbox(
+            "Limit number of notes to process", object_name="limit_enabled"
+        )
+        limit_enabled.stateChanged.connect(self._on_limit_enabled_changed)
+
+        limit_count_layout = aqt.qt.QHBoxLayout()
+        limit_count_label = Label("Maximum notes:")
+        limit_count_spin = aqt.qt.QSpinBox()
+        limit_count_spin.setObjectName("limit_count")
+        limit_count_spin.setRange(1, 100000)
+        limit_count_spin.setValue(100)
+        limit_count_layout.addWidget(limit_count_label)
+        limit_count_layout.addWidget(limit_count_spin)
+        limit_count_layout.addStretch()
+
+        limit_count_widget = aqt.qt.QWidget()
+        limit_count_widget.setObjectName("limit_count_widget")
+        limit_count_widget.setLayout(limit_count_layout)
 
         layout = aqt.qt.QVBoxLayout()
         layout.addWidget(append)
@@ -150,11 +189,101 @@ class BrowserGenerator(ServiceDialog):
         layout.addSpacing(self._SPACING)
         layout.addWidget(behavior)
         layout.addWidget(skip_existing)
+        layout.addWidget(skip_failed)
+        layout.addWidget(retry_days_widget)
+        layout.addWidget(limit_enabled)
+        layout.addWidget(limit_count_widget)
 
         widget = aqt.qt.QWidget()
         widget.setLayout(layout)
 
         return widget
+
+    def _on_limit_enabled_changed(self):
+        """Enable/disable limit count widget based on limit_enabled checkbox."""
+        limit_enabled = self.findChild(Checkbox, "limit_enabled")
+        limit_count_widget = self.findChild(aqt.qt.QWidget, "limit_count_widget")
+        limit_count_widget.setEnabled(limit_enabled.isChecked())
+
+    def _on_skip_failed_changed(self):
+        """Enable/disable retry days widget based on skip_failed checkbox."""
+        skip_failed = self.findChild(Checkbox, "skip_failed")
+        retry_days_widget = self.findChild(aqt.qt.QWidget, "retry_days_widget")
+        retry_days_widget.setEnabled(skip_failed.isChecked())
+
+    # Failed attempt tag helpers #############################################
+
+    def _get_service_name_for_tag(self, svc_id):
+        """
+        Extract the service name from a service ID for use in tags.
+        Handles both regular service IDs and group: prefixed IDs.
+        """
+        if svc_id.startswith("group:"):
+            return "group-" + svc_id[6:]
+        return svc_id
+
+    def _make_failed_tag(self, service_name):
+        """Create a failed attempt tag for the given service."""
+        date_str = datetime.now().strftime("%Y%m%d")
+        return self._FAILED_TAG_FORMAT.format(service=service_name, date=date_str)
+
+    def _parse_failed_tag(self, tag):
+        """
+        Parse a failed attempt tag.
+        Returns (service_name, date) tuple or None if not a valid failed tag.
+        """
+        match = self._RE_FAILED_TAG.match(tag)
+        if match:
+            service_name = match.group(1)
+            date_str = match.group(2)
+            try:
+                date = datetime.strptime(date_str, "%Y%m%d")
+                return (service_name, date)
+            except ValueError:
+                return None
+        return None
+
+    def _get_failed_tag_for_service(self, note, service_name):
+        """
+        Get the failed attempt tag for a specific service on a note.
+        Returns the tag string or None if not found.
+        """
+        for tag in note.tags:
+            parsed = self._parse_failed_tag(tag)
+            if parsed and parsed[0] == service_name:
+                return tag
+        return None
+
+    def _has_recent_failed_tag(self, note, service_name, retry_days):
+        """
+        Check if a note has a recent failed attempt tag for the given service.
+        Returns True if there's a failed tag within retry_days.
+        """
+        cutoff_date = datetime.now() - timedelta(days=retry_days)
+        for tag in note.tags:
+            parsed = self._parse_failed_tag(tag)
+            if parsed and parsed[0] == service_name and parsed[1] > cutoff_date:
+                return True
+        return False
+
+    def _add_failed_tag(self, note, service_name):
+        """Add a failed attempt tag to a note for the given service."""
+        # First remove any existing failed tag for this service
+        self._remove_failed_tag(note, service_name)
+        # Add the new tag
+        new_tag = self._make_failed_tag(service_name)
+        note.tags.append(new_tag)
+
+    def _remove_failed_tag(self, note, service_name):
+        """Remove any failed attempt tag for the given service from a note."""
+        note.tags = [
+            tag
+            for tag in note.tags
+            if not (
+                self._parse_failed_tag(tag)
+                and self._parse_failed_tag(tag)[0] == service_name
+            )
+        ]
 
     def _ui_buttons(self):
         """
@@ -162,7 +291,7 @@ class BrowserGenerator(ServiceDialog):
         """
 
         buttons = super(BrowserGenerator, self)._ui_buttons()
-        buttons.findChild(aqt.qt.QAbstractButton, 'okay').setText("&Generate")
+        buttons.findChild(aqt.qt.QAbstractButton, "okay").setText("&Generate")
 
         return buttons
 
@@ -183,45 +312,57 @@ class BrowserGenerator(ServiceDialog):
             for note_id in self._browser.selectedNotes()
         ]
 
-        self.findChild(Note, 'intro').setText(
-            '%d note%s selected. Click "Help" for usage hints.' %
-            (len(self._notes), "s" if len(self._notes) != 1 else "")
+        self.findChild(Note, "intro").setText(
+            '%d note%s selected. Click "Help" for usage hints.'
+            % (len(self._notes), "s" if len(self._notes) != 1 else "")
         )
 
-        fields = sorted({
-            field
-            for note in self._notes
-            for field in note.keys()
-        })
+        fields = sorted({field for note in self._notes for field in note.keys()})
 
         config = self._addon.config
 
-        source = self.findChild(aqt.qt.QComboBox, 'source')
+        source = self.findChild(aqt.qt.QComboBox, "source")
         source.clear()
         for field in fields:
             source.addItem(field, field)
-        source.setCurrentIndex(
-            max(source.findData(config['last_mass_source']), 0)
-        )
+        source.setCurrentIndex(max(source.findData(config["last_mass_source"]), 0))
 
-        dest = self.findChild(aqt.qt.QComboBox, 'dest')
+        dest = self.findChild(aqt.qt.QComboBox, "dest")
         dest.clear()
         for field in fields:
             dest.addItem(field, field)
-        dest.setCurrentIndex(
-            max(dest.findData(config['last_mass_dest']), 0)
-        )
+        dest.setCurrentIndex(max(dest.findData(config["last_mass_dest"]), 0))
 
         self.findChild(
             aqt.qt.QRadioButton,
-            'append' if config['last_mass_append'] else 'overwrite',
+            "append" if config["last_mass_append"] else "overwrite",
         ).setChecked(True)
 
-        self.findChild(Checkbox, 'behavior') \
-            .setChecked(config['last_mass_behavior'])
+        self.findChild(Checkbox, "behavior").setChecked(config["last_mass_behavior"])
 
-        self.findChild(Checkbox, 'skip_existing') \
-            .setChecked(config['last_mass_skip_existing'])
+        self.findChild(Checkbox, "skip_existing").setChecked(
+            config["last_mass_skip_existing"]
+        )
+
+        self.findChild(Checkbox, "skip_failed").setChecked(
+            config["last_mass_skip_failed"]
+        )
+
+        self.findChild(aqt.qt.QSpinBox, "retry_days").setValue(
+            config["last_mass_retry_days"]
+        )
+
+        self.findChild(Checkbox, "limit_enabled").setChecked(
+            config["last_mass_limit_enabled"]
+        )
+
+        self.findChild(aqt.qt.QSpinBox, "limit_count").setValue(
+            config["last_mass_limit_count"] or 100
+        )
+
+        # Initialize widget enabled states
+        self._on_skip_failed_changed()
+        self._on_limit_enabled_changed()
 
         super(BrowserGenerator, self).show(*args, **kwargs)
 
@@ -234,17 +375,20 @@ class BrowserGenerator(ServiceDialog):
         """
 
         now = self._get_all()
-        source = now['last_mass_source']
-        dest = now['last_mass_dest']
-        append = now['last_mass_append']
-        behavior = now['last_mass_behavior']
-        skip_existing = now['last_mass_skip_existing']
+        source = now["last_mass_source"]
+        dest = now["last_mass_dest"]
+        append = now["last_mass_append"]
+        behavior = now["last_mass_behavior"]
+        skip_existing = now["last_mass_skip_existing"]
+        skip_failed = now["last_mass_skip_failed"]
+        retry_days = now["last_mass_retry_days"]
+
+        svc_id = now["last_service"]
+        service_name = self._get_service_name_for_tag(svc_id)
 
         # Notes with both source and dest fields
         notes_with_fields = [
-            note
-            for note in self._notes
-            if source in note and dest in note
+            note for note in self._notes if source in note and dest in note
         ]
         skip_no_fields = len(self._notes) - len(notes_with_fields)
 
@@ -252,16 +396,40 @@ class BrowserGenerator(ServiceDialog):
         skip_has_audio = 0
         if skip_existing:
             eligible_notes = [
-                note
-                for note in notes_with_fields
-                if not RE_SOUNDS.search(note[dest])
+                note for note in notes_with_fields if not RE_SOUNDS.search(note[dest])
             ]
             skip_has_audio = len(notes_with_fields) - len(eligible_notes)
         else:
             eligible_notes = notes_with_fields
 
+        # Filter out notes that have recently failed for this service
+        skip_recent_failed = 0
+        if skip_failed:
+            notes_before_failed_filter = len(eligible_notes)
+            eligible_notes = [
+                note
+                for note in eligible_notes
+                if not self._has_recent_failed_tag(note, service_name, retry_days)
+            ]
+            skip_recent_failed = notes_before_failed_filter - len(eligible_notes)
+
+        # Apply limit to number of notes to process
+        limit_enabled = now["last_mass_limit_enabled"]
+        limit_count = now["last_mass_limit_count"]
+        limited_count = 0
+        if limit_enabled and limit_count > 0 and len(eligible_notes) > limit_count:
+            limited_count = len(eligible_notes) - limit_count
+            eligible_notes = eligible_notes[:limit_count]
+
         if not eligible_notes:
-            if skip_existing and skip_has_audio > 0:
+            if skip_failed and skip_recent_failed > 0:
+                self._alerts(
+                    f"Of the {len(self._notes)} notes selected in the browser, "
+                    f"all eligible notes have recently failed TTS generation "
+                    f"for this service.",
+                    self,
+                )
+            elif skip_existing and skip_has_audio > 0:
                 self._alerts(
                     f"Of the {len(self._notes)} notes selected in the browser, "
                     f"all eligible notes already have audio in the '{dest}' field.",
@@ -273,61 +441,66 @@ class BrowserGenerator(ServiceDialog):
                     f"none have both '{source}' and '{dest}' fields."
                     if len(self._notes) > 1
                     else f"The selected note does not have both "
-                         f"'{source}' and '{dest}' fields.",
+                    f"'{source}' and '{dest}' fields.",
                     self,
                 )
             return
 
         self._disable_inputs()
 
-        svc_id = now['last_service']
-        options = (None if svc_id.startswith('group:') else
-                   now['last_options'][now['last_service']])
+        options = (
+            None
+            if svc_id.startswith("group:")
+            else now["last_options"][now["last_service"]]
+        )
 
         self._process = {
-            'all': now,
-            'aborted': False,
-            'progress': _Progress(
+            "all": now,
+            "aborted": False,
+            "progress": _Progress(
                 maximum=len(eligible_notes),
                 on_cancel=self._accept_abort,
                 title="Generating MP3s",
                 addon=self._addon,
                 parent=self,
             ),
-            'service': {
-                'id': svc_id,
-                'options': options,
+            "service": {
+                "id": svc_id,
+                "name": service_name,
+                "options": options,
             },
-            'fields': {
-                'source': source,
-                'dest': dest,
+            "fields": {
+                "source": source,
+                "dest": dest,
             },
-            'handling': {
-                'append': append,
-                'behavior': behavior,
+            "handling": {
+                "append": append,
+                "behavior": behavior,
             },
-            'queue': eligible_notes,
-            'counts': {
-                'total': len(self._notes),
-                'elig': len(eligible_notes),
-                'skip': len(self._notes) - len(eligible_notes),
-                'skip_no_fields': skip_no_fields,
-                'skip_has_audio': skip_has_audio,
-                'done': 0,  # all notes processed
-                'okay': 0,  # calls which resulted in a successful MP3
-                'fail': 0,  # calls which resulted in an exception
+            "queue": eligible_notes,
+            "counts": {
+                "total": len(self._notes),
+                "elig": len(eligible_notes),
+                "skip": len(self._notes) - len(eligible_notes) - limited_count,
+                "skip_no_fields": skip_no_fields,
+                "skip_has_audio": skip_has_audio,
+                "skip_recent_failed": skip_recent_failed,
+                "limited": limited_count,
+                "done": 0,  # all notes processed
+                "okay": 0,  # calls which resulted in a successful MP3
+                "fail": 0,  # calls which resulted in an exception
             },
-            'failednotes': [],
-            'exceptions': {},
-            'throttling': {
-                'calls': {},  # unthrottled download calls made per service
-                'sleep': self._addon.config['throttle_sleep'],
-                'threshold': self._addon.config['throttle_threshold'],
+            "failednotes": [],
+            "exceptions": {},
+            "throttling": {
+                "calls": {},  # unthrottled download calls made per service
+                "sleep": self._addon.config["throttle_sleep"],
+                "threshold": self._addon.config["throttle_threshold"],
             },
         }
 
         self._browser.mw.checkpoint("AwesomeTTS Batch Update")
-        self._process['progress'].show()
+        self._process["progress"].show()
 
         self._accept_next()
 
@@ -336,7 +509,7 @@ class BrowserGenerator(ServiceDialog):
         Flags that the user has requested that processing stops.
         """
 
-        self._process['aborted'] = True
+        self._process["aborted"] = True
 
     def _accept_next(self):
         """
@@ -346,70 +519,84 @@ class BrowserGenerator(ServiceDialog):
         self._accept_update()
 
         proc = self._process
-        throttling = proc['throttling']
+        throttling = proc["throttling"]
 
-        if proc['aborted'] or not proc['queue']:
+        if proc["aborted"] or not proc["queue"]:
             self._accept_done()
             return
 
-        if throttling['calls'] and \
-           max(throttling['calls'].values()) >= throttling['threshold']:
+        if (
+            throttling["calls"]
+            and max(throttling["calls"].values()) >= throttling["threshold"]
+        ):
             # at least one service needs a break
 
             timer = aqt.qt.QTimer()
-            throttling['timer'] = timer
-            throttling['countdown'] = throttling['sleep']
+            throttling["timer"] = timer
+            throttling["countdown"] = throttling["sleep"]
 
             timer.timeout.connect(self._accept_throttled)
             timer.setInterval(1000)
             timer.start()
             return
 
-        note = proc['queue'].pop(0)
-        phrase = note[proc['fields']['source']]
+        note = proc["queue"].pop(0)
+        phrase = note[proc["fields"]["source"]]
         phrase = self._addon.strip.from_note(phrase)
         self._accept_update(phrase)
 
         def done():
             """Count the processed note."""
 
-            proc['counts']['done'] += 1
+            proc["counts"]["done"] += 1
 
         def okay(path):
             """Count the success and update the note."""
 
             filename = self._browser.mw.col.media.addFile(path)
-            dest = proc['fields']['dest']
+            dest = proc["fields"]["dest"]
             note[dest] = self._accept_next_output(note[dest], filename)
-            proc['counts']['okay'] += 1
+            proc["counts"]["okay"] += 1
+
+            # Remove any failed attempt tag for this service on success
+            service_name = proc["service"]["name"]
+            self._remove_failed_tag(note, service_name)
+
             note.flush()
 
         def fail(exception, text="Not available by _accept_next.fail"):
             """Count the failure and the unique message."""
 
-            proc['counts']['fail'] += 1
-            proc['failednotes'].append(text)
+            proc["counts"]["fail"] += 1
+            proc["failednotes"].append(text)
 
             message = str(exception)
             if isinstance(message, str):
-                message = self._RE_WHITESPACE.sub(' ', message).strip()
+                message = self._RE_WHITESPACE.sub(" ", message).strip()
 
             try:
-                proc['exceptions'][message] += 1
+                proc["exceptions"][message] += 1
             except KeyError:
-                proc['exceptions'][message] = 1
+                proc["exceptions"][message] = 1
+
+            # Add a failed attempt tag to the note for this service
+            service_name = proc["service"]["name"]
+            self._add_failed_tag(note, service_name)
+            note.flush()
 
         def miss(svc_id, count):
             """Count the cache miss."""
 
             try:
-                throttling['calls'][svc_id] += count
+                throttling["calls"][svc_id] += count
             except KeyError:
-                throttling['calls'][svc_id] = count
+                throttling["calls"][svc_id] = count
 
         callbacks = dict(
-            done=done, okay=okay, fail=fail, miss=miss,
-
+            done=done,
+            okay=okay,
+            fail=fail,
+            miss=miss,
             # The call to _accept_next() is done via a single-shot QTimer for
             # a few reasons: keep the UI responsive, avoid a "maximum
             # recursion depth exceeded" exception if we hit a string of cached
@@ -417,25 +604,32 @@ class BrowserGenerator(ServiceDialog):
             then=lambda: aqt.qt.QTimer.singleShot(0, self._accept_next),
         )
 
-        svc_id = proc['service']['id']
-        want_human = (self._addon.config['filenames_human'] or '{{text}}' if
-                      self._addon.config['filenames'] == 'human' else False)
+        svc_id = proc["service"]["id"]
+        want_human = (
+            self._addon.config["filenames_human"] or "{{text}}"
+            if self._addon.config["filenames"] == "human"
+            else False
+        )
 
-        if svc_id.startswith('group:'):
+        if svc_id.startswith("group:"):
             config = self._addon.config
-            self._addon.router.group(text=phrase,
-                                     group=config['groups'][svc_id[6:]],
-                                     presets=config['presets'],
-                                     callbacks=callbacks,
-                                     want_human=want_human,
-                                     note=note)
+            self._addon.router.group(
+                text=phrase,
+                group=config["groups"][svc_id[6:]],
+                presets=config["presets"],
+                callbacks=callbacks,
+                want_human=want_human,
+                note=note,
+            )
         else:
-            self._addon.router(svc_id=svc_id,
-                               text=phrase,
-                               options=proc['service']['options'],
-                               callbacks=callbacks,
-                               want_human=want_human,
-                               note=note)
+            self._addon.router(
+                svc_id=svc_id,
+                text=phrase,
+                options=proc["service"]["options"],
+                callbacks=callbacks,
+                want_human=want_human,
+                note=note,
+            )
 
     def _accept_next_output(self, old_value, filename):
         """
@@ -445,18 +639,20 @@ class BrowserGenerator(ServiceDialog):
 
         proc = self._process
 
-        if proc['handling']['append']:
-            if proc['handling']['behavior']:
-                return self._addon.strip.sounds.univ(old_value).strip() + \
-                    ' [sound:%s]' % filename
+        if proc["handling"]["append"]:
+            if proc["handling"]["behavior"]:
+                return (
+                    self._addon.strip.sounds.univ(old_value).strip()
+                    + " [sound:%s]" % filename
+                )
             elif filename in old_value:
                 return old_value
             else:
-                return old_value + ' [sound:%s]' % filename
+                return old_value + " [sound:%s]" % filename
 
         else:
-            if proc['handling']['behavior']:
-                return '[sound:%s]' % filename
+            if proc["handling"]["behavior"]:
+                return "[sound:%s]" % filename
             else:
                 return filename
 
@@ -467,19 +663,19 @@ class BrowserGenerator(ServiceDialog):
 
         proc = self._process
 
-        if proc['aborted']:
-            proc['throttling']['timer'].stop()
+        if proc["aborted"]:
+            proc["throttling"]["timer"].stop()
             self._accept_done()
             return
 
-        proc['throttling']['countdown'] -= 1
+        proc["throttling"]["countdown"] -= 1
         self._accept_update()
 
-        if proc['throttling']['countdown'] <= 0:
-            proc['throttling']['timer'].stop()
-            del proc['throttling']['countdown']
-            del proc['throttling']['timer']
-            proc['throttling']['calls'] = {}
+        if proc["throttling"]["countdown"] <= 0:
+            proc["throttling"]["timer"].stop()
+            del proc["throttling"]["countdown"]
+            del proc["throttling"]["timer"]
+            proc["throttling"]["calls"] = {}
             self._accept_next()
 
     def _accept_update(self, detail=None):
@@ -489,34 +685,28 @@ class BrowserGenerator(ServiceDialog):
 
         proc = self._process
 
-        proc['progress'].update(
+        proc["progress"].update(
             label="finished %d of %d%s\n"
-                  "%d successful, %d failed\n"
-                  "\n"
-                  "%s" % (
-                      proc['counts']['done'],
-                      proc['counts']['elig'],
-
-                      " (%d skipped)" % proc['counts']['skip']
-                      if proc['counts']['skip']
-                      else "",
-
-                      proc['counts']['okay'],
-                      proc['counts']['fail'],
-
-                      "sleeping for %d second%s" % (
-                          proc['throttling']['countdown'],
-                          "s"
-                          if proc['throttling']['countdown'] != 1
-                          else ""
-                      )
-                      if (
-                          proc['throttling'] and
-                          'countdown' in proc['throttling']
-                      )
-                      else " "
-                  ),
-            value=proc['counts']['done'],
+            "%d successful, %d failed\n"
+            "\n"
+            "%s"
+            % (
+                proc["counts"]["done"],
+                proc["counts"]["elig"],
+                " (%d skipped)" % proc["counts"]["skip"]
+                if proc["counts"]["skip"]
+                else "",
+                proc["counts"]["okay"],
+                proc["counts"]["fail"],
+                "sleeping for %d second%s"
+                % (
+                    proc["throttling"]["countdown"],
+                    "s" if proc["throttling"]["countdown"] != 1 else "",
+                )
+                if (proc["throttling"] and "countdown" in proc["throttling"])
+                else " ",
+            ),
+            value=proc["counts"]["done"],
             detail=detail,
         )
 
@@ -528,38 +718,38 @@ class BrowserGenerator(ServiceDialog):
         self._browser.model.reset()
 
         proc = self._process
-        proc['progress'].accept()
+        proc["progress"].accept()
 
         messages = [
-            "The %d note%s you selected %s been processed. " % (
-                proc['counts']['total'],
-                "s" if proc['counts']['total'] != 1 else "",
-                "have" if proc['counts']['total'] != 1 else "has",
+            "The %d note%s you selected %s been processed. "
+            % (
+                proc["counts"]["total"],
+                "s" if proc["counts"]["total"] != 1 else "",
+                "have" if proc["counts"]["total"] != 1 else "has",
             )
-            if proc['counts']['done'] == proc['counts']['total']
-            else "%d of the %d note%s you selected %s processed. " % (
-                proc['counts']['done'],
-                proc['counts']['total'],
-                "s" if proc['counts']['total'] != 1 else "",
-                "were" if proc['counts']['done'] != 1 else "was",
+            if proc["counts"]["done"] == proc["counts"]["total"]
+            else "%d of the %d note%s you selected %s processed. "
+            % (
+                proc["counts"]["done"],
+                proc["counts"]["total"],
+                "s" if proc["counts"]["total"] != 1 else "",
+                "were" if proc["counts"]["done"] != 1 else "was",
             ),
-
-            self._format_skip_message(proc['counts'])
-            if proc['counts']['skip']
-            else "During processing, "
+            self._format_skip_message(proc["counts"])
+            if proc["counts"]["skip"]
+            else "During processing, ",
         ]
 
-        if proc['counts']['fail']:
-            if proc['counts']['okay']:
+        if proc["counts"]["fail"]:
+            if proc["counts"]["okay"]:
                 messages.append(
                     "%d note%s successfully updated, but "
-                    "%d note%s failed while processing." % (
-                        proc['counts']['okay'],
-                        "s were" if proc['counts']['okay'] != 1
-                        else " was",
-                        proc['counts']['fail'],
-                        "s" if proc['counts']['fail'] != 1
-                        else "",
+                    "%d note%s failed while processing."
+                    % (
+                        proc["counts"]["okay"],
+                        "s were" if proc["counts"]["okay"] != 1 else " was",
+                        proc["counts"]["fail"],
+                        "s" if proc["counts"]["fail"] != 1 else "",
                     )
                 )
             else:
@@ -567,29 +757,25 @@ class BrowserGenerator(ServiceDialog):
 
             messages.append("\n\n")
 
-            if len(proc['exceptions']) == 1:
+            if len(proc["exceptions"]) == 1:
                 messages.append("The following problem was encountered:")
                 messages += [
-                    "\n%s (%d time%s)" %
-                    (message, count, "s" if count != 1 else "")
-                    for message, count
-                    in proc['exceptions'].items()
+                    "\n%s (%d time%s)" % (message, count, "s" if count != 1 else "")
+                    for message, count in proc["exceptions"].items()
                 ]
             else:
                 messages.append("The following problems were encountered:")
                 messages += [
-                    "\n- %s (%d time%s)" %
-                    (message, count, "s" if count != 1 else "")
-                    for message, count
-                    in proc['exceptions'].items()
+                    "\n- %s (%d time%s)" % (message, count, "s" if count != 1 else "")
+                    for message, count in proc["exceptions"].items()
                 ]
             messages.append("\n\nThe following note(s) have failed:\n")
-            messages.append("".join(f"'{note}', " for note in proc['failednotes']))
+            messages.append("".join(f"'{note}', " for note in proc["failednotes"]))
 
         else:
             messages.append("there were no errors.")
 
-        if proc['aborted']:
+        if proc["aborted"]:
             messages.append("\n\n")
             messages.append(
                 "You aborted processing. If you want to rollback the changes "
@@ -597,7 +783,7 @@ class BrowserGenerator(ServiceDialog):
                 "AwesomeTTS Batch Update option from the Edit menu."
             )
 
-        self._addon.config.update(proc['all'])
+        self._addon.config.update(proc["all"])
         self._disable_inputs(False)
         self._notes = None
         self._process = None
@@ -616,20 +802,38 @@ class BrowserGenerator(ServiceDialog):
         Format the skip message based on skip reasons.
         """
         parts = []
-        if counts['skip_no_fields']:
+        if counts["skip_no_fields"]:
             parts.append(
                 "%d note%s skipped for not having both the source and "
-                "destination fields" % (
-                    counts['skip_no_fields'],
-                    "s were" if counts['skip_no_fields'] != 1 else " was",
+                "destination fields"
+                % (
+                    counts["skip_no_fields"],
+                    "s were" if counts["skip_no_fields"] != 1 else " was",
                 )
             )
-        if counts['skip_has_audio']:
+        if counts["skip_has_audio"]:
             parts.append(
                 "%d note%s skipped because the destination field "
-                "already contains audio" % (
-                    counts['skip_has_audio'],
-                    "s were" if counts['skip_has_audio'] != 1 else " was",
+                "already contains audio"
+                % (
+                    counts["skip_has_audio"],
+                    "s were" if counts["skip_has_audio"] != 1 else " was",
+                )
+            )
+        if counts["skip_recent_failed"]:
+            parts.append(
+                "%d note%s skipped due to recent TTS failure"
+                % (
+                    counts["skip_recent_failed"],
+                    "s were" if counts["skip_recent_failed"] != 1 else " was",
+                )
+            )
+        if counts["limited"]:
+            parts.append(
+                "%d note%s not processed due to limit setting"
+                % (
+                    counts["limited"],
+                    "s were" if counts["limited"] != 1 else " was",
                 )
             )
         return "; ".join(parts) + ". Of those remaining, "
@@ -639,32 +843,51 @@ class BrowserGenerator(ServiceDialog):
         Adds support for fields and behavior.
         """
 
-        source, dest, append, behavior, skip_existing = self._get_field_values()
+        (
+            source,
+            dest,
+            append,
+            behavior,
+            skip_existing,
+            skip_failed,
+            retry_days,
+            limit_enabled,
+            limit_count,
+        ) = self._get_field_values()
 
         # TODO: could be rewritten with {**, **} syntax
         return dict(
-            list(super(BrowserGenerator, self)._get_all().items()) +
-            [
-                ('last_mass_append', append),
-                ('last_mass_behavior', behavior),
-                ('last_mass_dest', dest),
-                ('last_mass_skip_existing', skip_existing),
-                ('last_mass_source', source),
+            list(super(BrowserGenerator, self)._get_all().items())
+            + [
+                ("last_mass_append", append),
+                ("last_mass_behavior", behavior),
+                ("last_mass_dest", dest),
+                ("last_mass_limit_count", limit_count),
+                ("last_mass_limit_enabled", limit_enabled),
+                ("last_mass_retry_days", retry_days),
+                ("last_mass_skip_existing", skip_existing),
+                ("last_mass_skip_failed", skip_failed),
+                ("last_mass_source", source),
             ]
         )
 
     def _get_field_values(self):
         """
         Returns the user's source and destination fields, append state,
-        handling mode, and skip existing option.
+        handling mode, skip existing option, skip failed option, retry days,
+        limit enabled, and limit count.
         """
 
         return (
-            self.findChild(aqt.qt.QComboBox, 'source').currentText(),
-            self.findChild(aqt.qt.QComboBox, 'dest').currentText(),
-            self.findChild(aqt.qt.QRadioButton, 'append').isChecked(),
-            self.findChild(Checkbox, 'behavior').isChecked(),
-            self.findChild(Checkbox, 'skip_existing').isChecked(),
+            self.findChild(aqt.qt.QComboBox, "source").currentText(),
+            self.findChild(aqt.qt.QComboBox, "dest").currentText(),
+            self.findChild(aqt.qt.QRadioButton, "append").isChecked(),
+            self.findChild(Checkbox, "behavior").isChecked(),
+            self.findChild(Checkbox, "skip_existing").isChecked(),
+            self.findChild(Checkbox, "skip_failed").isChecked(),
+            self.findChild(aqt.qt.QSpinBox, "retry_days").value(),
+            self.findChild(Checkbox, "limit_enabled").isChecked(),
+            self.findChild(aqt.qt.QSpinBox, "limit_count").value(),
         )
 
     def _on_handling_toggled(self):
@@ -673,10 +896,11 @@ class BrowserGenerator(ServiceDialog):
         or overwrite behavior.
         """
 
-        append = self.findChild(aqt.qt.QRadioButton, 'append')
-        behavior = self.findChild(Checkbox, 'behavior')
+        append = self.findChild(aqt.qt.QRadioButton, "append")
+        behavior = self.findChild(Checkbox, "behavior")
         behavior.setText(
-            "Remove Existing [sound:xxx] Tag(s)" if append.isChecked()
+            "Remove Existing [sound:xxx] Tag(s)"
+            if append.isChecked()
             else "Wrap the Filename in [sound:xxx] Tag"
         )
         behavior.setChecked(True)
@@ -689,8 +913,8 @@ class BrowserGenerator(ServiceDialog):
         """
 
         if self.isVisible():
-            append = self.findChild(aqt.qt.QRadioButton, 'append')
-            behavior = self.findChild(Checkbox, 'behavior')
+            append = self.findChild(aqt.qt.QRadioButton, "append")
+            behavior = self.findChild(Checkbox, "behavior")
 
             if not (append.isChecked() or behavior.isChecked()):
                 self._alerts(
@@ -709,10 +933,10 @@ class EditorGenerator(ServiceDialog):
 
     HELP_USAGE_DESC = "Adding audio to a single note"
 
-    HELP_USAGE_SLUG = 'editor'
+    HELP_USAGE_SLUG = "editor"
 
     __slots__ = [
-        '_editor',  # reference to one of the editors in the Anki GUI
+        "_editor",  # reference to one of the editors in the Anki GUI
     ]
 
     def __init__(self, editor, *args, **kwargs):
@@ -722,9 +946,9 @@ class EditorGenerator(ServiceDialog):
 
         self._editor = editor
         super(EditorGenerator, self).__init__(
-            title="Add TTS Audio to Note",
-            *args, **kwargs
+            title="Add TTS Audio to Note", *args, **kwargs
         )
+
     # UI Construction ########################################################
 
     def _ui_control(self):
@@ -739,23 +963,30 @@ class EditorGenerator(ServiceDialog):
 
         text = aqt.qt.QTextEdit()
         text.setAcceptRichText(False)
-        text.setObjectName('text')
+        text.setObjectName("text")
         text.setTabChangesFocus(True)
-        text.keyPressEvent = lambda key_event: \
-            self.accept() if (
-                key_event.modifiers() & aqt.qt.Qt.KeyboardModifier.ControlModifier and
-                key_event.key() in [aqt.qt.Qt.Key.Key_Return, aqt.qt.Qt.Key.Key_Enter]
-            ) \
+        text.keyPressEvent = (
+            lambda key_event: self.accept()
+            if (
+                key_event.modifiers() & aqt.qt.Qt.KeyboardModifier.ControlModifier
+                and key_event.key()
+                in [aqt.qt.Qt.Key.Key_Return, aqt.qt.Qt.Key.Key_Enter]
+            )
             else aqt.qt.QTextEdit.keyPressEvent(text, key_event)
+        )
 
         button = aqt.qt.QPushButton("&Preview")
-        button.setObjectName('preview')
+        button.setObjectName("preview")
         button.clicked.connect(self._on_preview)
 
         layout = aqt.qt.QVBoxLayout()
         layout.addWidget(header)
-        layout.addWidget(Note("This will be inserted as a [sound] tag and "
-                              "synchronized with your collection."))
+        layout.addWidget(
+            Note(
+                "This will be inserted as a [sound] tag and "
+                "synchronized with your collection."
+            )
+        )
         layout.addWidget(text)
         layout.addWidget(button)
         layout.addWidget(self._ui_buttons())
@@ -768,7 +999,7 @@ class EditorGenerator(ServiceDialog):
         """
 
         buttons = super(EditorGenerator, self)._ui_buttons()
-        buttons.findChild(aqt.qt.QAbstractButton, 'okay').setText("&Record")
+        buttons.findChild(aqt.qt.QAbstractButton, "okay").setText("&Record")
 
         return buttons
 
@@ -784,7 +1015,7 @@ class EditorGenerator(ServiceDialog):
         aqt.qt.QTimer.singleShot(0, self._populate_input_field)
 
     def _populate_input_field(self):
-        text = self.findChild(aqt.qt.QTextEdit, 'text')
+        text = self.findChild(aqt.qt.QTextEdit, "text")
         text.setFocus()
 
         editor = self._editor
@@ -807,16 +1038,15 @@ class EditorGenerator(ServiceDialog):
                     return field_value
             return False
 
-
         for origin in [
-                # first, check if user has selected any text
-                lambda: from_note(web.selectedText()),
-                # then, try extracting from the field
-                lambda: from_note(get_current_field_text()),
-                # then, try the HTML clipboard
-                lambda: try_clipboard('html'),
-                # then, try the text clipboard
-                lambda: try_clipboard('text'),
+            # first, check if user has selected any text
+            lambda: from_note(web.selectedText()),
+            # then, try extracting from the field
+            lambda: from_note(get_current_field_text()),
+            # then, try the HTML clipboard
+            lambda: try_clipboard("html"),
+            # then, try the text clipboard
+            lambda: try_clipboard("text"),
         ]:
             try:
                 prefill = origin()
@@ -846,10 +1076,10 @@ class EditorGenerator(ServiceDialog):
             if current_field_index != None:
                 # there is currently a selected field
                 if self._editor.note != None:
-                    # add to end of field                    
+                    # add to end of field
                     field_value = self._editor.note.fields[current_field_index]
-                    audio_tag = self._editor._addMedia(path)                    
-                    updated_field_value = f'{field_value} {audio_tag}'
+                    audio_tag = self._editor._addMedia(path)
+                    updated_field_value = f"{field_value} {audio_tag}"
                     self._editor.note.fields[current_field_index] = updated_field_value
                     self._editor.set_note(self._editor.note)
                     return
@@ -857,39 +1087,48 @@ class EditorGenerator(ServiceDialog):
             # if we didn't return at this point, use fallback method
             self._editor.addMedia(path)
 
-
-        svc_id = now['last_service']
+        svc_id = now["last_service"]
         text_value = self._addon.strip.from_user(text_value)
         callbacks = dict(
             done=lambda: self._disable_inputs(False),
             okay=add_audio_tag_to_current_field,
             fail=lambda exception, text_value: (
-                self._alerts("Cannot record the input phrase with these "
-                             "settings.\n\n%s" % exception, self),
+                self._alerts(
+                    "Cannot record the input phrase with these "
+                    "settings.\n\n%s" % exception,
+                    self,
+                ),
                 text_input.setFocus(),
             ),
         )
 
-        want_human = (self._addon.config['filenames_human'] or '{{text}}' if
-                      self._addon.config['filenames'] == 'human' else False)
+        want_human = (
+            self._addon.config["filenames_human"] or "{{text}}"
+            if self._addon.config["filenames"] == "human"
+            else False
+        )
 
         self._disable_inputs()
-        if svc_id.startswith('group:'):
+        if svc_id.startswith("group:"):
             config = self._addon.config
-            self._addon.router.group(text=text_value,
-                                     group=config['groups'][svc_id[6:]],
-                                     presets=config['presets'],
-                                     callbacks=callbacks,
-                                     want_human=want_human,
-                                     note=self._editor.note)
+            self._addon.router.group(
+                text=text_value,
+                group=config["groups"][svc_id[6:]],
+                presets=config["presets"],
+                callbacks=callbacks,
+                want_human=want_human,
+                note=self._editor.note,
+            )
         else:
-            options = now['last_options'][now['last_service']]
-            self._addon.router(svc_id=svc_id,
-                               text=text_value,
-                               options=options,
-                               callbacks=callbacks,
-                               want_human=want_human,
-                               note=self._editor.note)
+            options = now["last_options"][now["last_service"]]
+            self._addon.router(
+                svc_id=svc_id,
+                text=text_value,
+                options=options,
+                callbacks=callbacks,
+                want_human=want_human,
+                note=self._editor.note,
+            )
 
 
 class _Progress(Dialog):
@@ -898,8 +1137,8 @@ class _Progress(Dialog):
     """
 
     __slots__ = [
-        '_maximum'    # the value we are counting up to
-        '_on_cancel'  # callable to invoke if the user hits cancel
+        "_maximum"  # the value we are counting up to
+        "_on_cancel"  # callable to invoke if the user hits cancel
     ]
 
     def __init__(self, maximum, on_cancel, *args, **kwargs):
@@ -922,17 +1161,17 @@ class _Progress(Dialog):
 
         status = Note("Please wait...")
         status.setAlignment(aqt.qt.Qt.AlignmentFlag.AlignCenter)
-        status.setObjectName('status')
+        status.setObjectName("status")
 
         progress_bar = aqt.qt.QProgressBar()
         progress_bar.setMaximum(self._maximum)
-        progress_bar.setObjectName('bar')
+        progress_bar.setObjectName("bar")
 
         detail = Note("")
         detail.setAlignment(aqt.qt.Qt.AlignmentFlag.AlignCenter)
         detail.setFixedHeight(100)
         detail.setFont(self._FONT_INFO)
-        detail.setObjectName('detail')
+        detail.setObjectName("detail")
         detail.setScaledContents(True)
 
         layout = super(_Progress, self)._ui()
@@ -953,10 +1192,12 @@ class _Progress(Dialog):
         """
 
         buttons = aqt.qt.QDialogButtonBox()
-        buttons.setObjectName('buttons')
+        buttons.setObjectName("buttons")
         buttons.rejected.connect(self.reject)
         buttons.setStandardButtons(aqt.qt.QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(aqt.qt.QDialogButtonBox.StandardButton.Cancel).setAutoDefault(False)
+        buttons.button(aqt.qt.QDialogButtonBox.StandardButton.Cancel).setAutoDefault(
+            False
+        )
 
         return buttons
 
@@ -967,7 +1208,7 @@ class _Progress(Dialog):
         On cancel, disable the button and call our registered callback.
         """
 
-        self.findChild(aqt.qt.QDialogButtonBox, 'buttons').setDisabled(True)
+        self.findChild(aqt.qt.QDialogButtonBox, "buttons").setDisabled(True)
         self._on_cancel()
 
     def update(self, label, value, detail=None):
@@ -975,7 +1216,7 @@ class _Progress(Dialog):
         Update the status text and bar.
         """
 
-        self.findChild(Note, 'status').setText(label)
-        self.findChild(aqt.qt.QProgressBar, 'bar').setValue(value)
+        self.findChild(Note, "status").setText(label)
+        self.findChild(aqt.qt.QProgressBar, "bar").setValue(value)
         if detail:
-            self.findChild(Note, 'detail').setText(detail)
+            self.findChild(Note, "detail").setText(detail)
